@@ -24,6 +24,8 @@ export async function proxy(request: NextRequest) {
   return NextResponse.redirect(loginUrl);
 }
 
+export default proxy;
+
 export const config = {
   // Everything except Next's own assets and the public logo folder.
   matcher: ["/((?!_next/static|_next/image|favicon.ico|logo/).*)"],

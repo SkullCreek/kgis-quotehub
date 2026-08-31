@@ -6,12 +6,14 @@ import { db } from "@/db";
 import { customers } from "@/db/schema";
 import { customerSchema } from "@/lib/validation";
 import { stateCodeFromGstin, STATE_CODES, isExport } from "@/lib/gst";
+import { isAuthenticated, requireAuthAction } from "@/lib/auth";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
   | { ok: false; error: string; fieldErrors?: Record<string, string[]> };
 
 export async function listCustomers(query?: string) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const q = query?.trim();
   if (q) {
     return db
@@ -32,6 +34,7 @@ export async function listCustomers(query?: string) {
 }
 
 export async function getCustomer(id: number) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const rows = await db
     .select()
     .from(customers)
@@ -43,6 +46,9 @@ export async function getCustomer(id: number) {
 export async function saveCustomer(
   raw: unknown,
 ): Promise<ActionResult<{ id: number }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   const parsed = customerSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -93,6 +99,9 @@ export async function saveCustomer(
 }
 
 export async function deleteCustomer(id: number): Promise<ActionResult> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   try {
     await db.delete(customers).where(eq(customers.id, id));
     revalidatePath("/customers");
@@ -108,6 +117,7 @@ export async function deleteCustomer(id: number): Promise<ActionResult> {
 }
 
 export async function recentCustomers(limit = 8) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   return db
     .select()
     .from(customers)

@@ -2,12 +2,15 @@ import Link from "next/link";
 import { COMPANY } from "@/config/company";
 import { NavLink } from "@/components/nav-link";
 import { SignOutButton } from "@/components/sign-out-button";
+import { requireAuth } from "@/lib/auth";
 
-export default function AppLayout({
+export default async function AppLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  await requireAuth();
+
   return (
     <>
       <header className="no-print sticky top-0 z-20 border-b border-slate-200 bg-white shadow-xs">

@@ -5,9 +5,11 @@ import { eq, or, ilike, and } from "drizzle-orm";
 import { db } from "@/db";
 import { products } from "@/db/schema";
 import { productSchema } from "@/lib/validation";
+import { isAuthenticated, requireAuthAction } from "@/lib/auth";
 import type { ActionResult } from "./customers";
 
 export async function listProducts(query?: string, includeInactive = false) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const q = query?.trim();
   const activeFilter = includeInactive ? undefined : eq(products.isActive, 1);
 
@@ -36,6 +38,9 @@ export async function listProducts(query?: string, includeInactive = false) {
 export async function saveProduct(
   raw: unknown,
 ): Promise<ActionResult<{ id: number }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   const parsed = productSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -74,6 +79,9 @@ export async function saveProduct(
 }
 
 export async function deleteProduct(id: number): Promise<ActionResult> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   try {
     // Soft delete: existing documents keep their line items intact.
     await db.update(products).set({ isActive: 0 }).where(eq(products.id, id));

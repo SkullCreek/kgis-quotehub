@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+
 /**
  * Single shared password authentication.
  *
@@ -89,13 +92,7 @@ export async function verifySessionToken(
   return Date.now() < expiresAt;
 }
 
-/**
- * Checks a submitted password against APP_PASSWORD.
- *
- * Both sides are hashed with SHA-256 before comparison. That makes the
- * comparison fixed width, so neither the timing nor the length of the
- * check says anything about the real password.
- */
+/** Checks a submitted password against APP_PASSWORD. */
 export async function checkPassword(submitted: string): Promise<boolean> {
   const expected = process.env.APP_PASSWORD;
   if (!expected) return false;
@@ -109,4 +106,32 @@ async function sha256(input: string): Promise<string> {
     new TextEncoder().encode(input),
   );
   return bytesToHex(new Uint8Array(digest));
+}
+
+/** Checks session cookie for Server Components & Actions. Returns boolean. */
+export async function isAuthenticated(): Promise<boolean> {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE)?.value;
+    return await verifySessionToken(token);
+  } catch {
+    return false;
+  }
+}
+
+/** Enforces authentication in Server Components (Layouts/Pages). Redirects to /login if unauthenticated. */
+export async function requireAuth(): Promise<void> {
+  const authed = await isAuthenticated();
+  if (!authed) {
+    redirect("/login");
+  }
+}
+
+/** Enforces authentication in Server Actions. Returns ActionResult error if unauthenticated. */
+export async function requireAuthAction(): Promise<{ ok: false; error: string } | null> {
+  const authed = await isAuthenticated();
+  if (!authed) {
+    return { ok: false, error: "Unauthorized. Please sign in." };
+  }
+  return null;
 }

@@ -14,6 +14,7 @@ import {
 import { minorToDecimalString } from "@/lib/money";
 import { getCurrency } from "@/lib/currency";
 import { COMPANY } from "@/config/company";
+import { isAuthenticated, requireAuthAction } from "@/lib/auth";
 import type { ActionResult } from "./customers";
 
 export type DocType = "quotation" | "invoice" | "proforma";
@@ -56,6 +57,7 @@ function formatNumber(type: DocType, seq: number): string {
 }
 
 export async function previewNextDocumentNumber(type: DocType): Promise<string> {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const seq = await nextSequence(type);
   return formatNumber(type, seq);
 }
@@ -91,6 +93,7 @@ async function insertWithNextNumber(
 }
 
 export async function listDocuments(opts?: { type?: DocType; query?: string }) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const filters = [];
   if (opts?.type) filters.push(eq(documents.type, opts.type));
 
@@ -124,6 +127,7 @@ export async function listDocuments(opts?: { type?: DocType; query?: string }) {
 }
 
 export async function getDocument(id: number) {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const rows = await db
     .select()
     .from(documents)
@@ -174,6 +178,9 @@ function safeParseCustomTaxes(raw: string | null): StoredCustomTax[] {
 export async function saveDocument(
   raw: unknown,
 ): Promise<ActionResult<{ id: number; number: string }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   const parsed = documentSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -393,6 +400,9 @@ export async function saveDocument(
 export async function convertToProforma(
   quotationId: number,
 ): Promise<ActionResult<{ id: number; number: string }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   const source = await getDocument(quotationId);
   if (!source) return { ok: false, error: "Quotation not found." };
   if (source.type !== "quotation") {
@@ -492,6 +502,9 @@ export async function convertToProforma(
 export async function convertToInvoice(
   sourceId: number,
 ): Promise<ActionResult<{ id: number; number: string }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   const source = await getDocument(sourceId);
   if (!source) return { ok: false, error: "Document not found." };
   if (source.type === "invoice") {
@@ -589,6 +602,9 @@ export async function updateDocumentStatus(
   id: number,
   status: "draft" | "sent" | "accepted" | "rejected" | "paid" | "cancelled",
 ): Promise<ActionResult> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   try {
     await db
       .update(documents)
@@ -605,6 +621,9 @@ export async function updateDocumentStatus(
 }
 
 export async function deleteDocument(id: number): Promise<ActionResult> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
   try {
     await db.delete(documents).where(eq(documents.id, id));
     revalidatePath("/quotations");
@@ -632,6 +651,7 @@ export async function dashboardStats(): Promise<{
   invoiceCount: number;
   exportCount: number;
 }> {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
   const rows = await db
     .select({
       type: documents.type,
