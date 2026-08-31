@@ -8,6 +8,7 @@ import {
   numStr,
   type EditorValues,
 } from "@/lib/document-defaults";
+import { COMPANY } from "@/config/company";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,7 @@ export default async function EditDocumentPage({
     validUntil: toDateInput(doc.validUntil),
     poNumber: doc.poNumber ?? "",
     notes: doc.notes ?? "",
+    companyPhone: doc.companyPhone ?? COMPANY.phone,
 
     exportScheme: (doc.exportScheme as "lut" | "paid") ?? "lut",
     exportLutNumber: doc.exportLutNumber ?? "",

@@ -252,6 +252,7 @@ export async function saveDocument(
     validUntil: v.validUntil ? new Date(v.validUntil) : null,
     poNumber: v.poNumber ?? null,
     notes: v.notes ?? null,
+    companyPhone: v.companyPhone ?? null,
 
     // Export & logistics details
     exportScheme: v.exportScheme ?? "lut",
@@ -434,6 +435,7 @@ export async function convertToProforma(
       customTaxes: source.customTaxes,
       notes: source.notes,
       poNumber: source.poNumber,
+      companyPhone: source.companyPhone,
       subtotal: source.subtotal,
       discountAmount: source.discountAmount,
       taxableValue: source.taxableValue,
@@ -532,6 +534,7 @@ export async function convertToInvoice(
       customTaxes: source.customTaxes,
       notes: source.notes,
       poNumber: source.poNumber,
+      companyPhone: source.companyPhone,
       subtotal: source.subtotal,
       discountAmount: source.discountAmount,
       taxableValue: source.taxableValue,

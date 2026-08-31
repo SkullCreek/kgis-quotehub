@@ -13,13 +13,23 @@ const formatDate = (d: Date | string | null) =>
       })
     : "—";
 
-export function PrintSheet({ doc }: { doc: FullDocument }) {
+export function PrintSheet({
+  doc,
+  overridePhone,
+}: {
+  doc: FullDocument;
+  overridePhone?: string;
+}) {
   const isInvoice = doc.type === "invoice";
   const isProforma = doc.type === "proforma";
   const isExport = doc.taxMode === "export";
   const isIgst = doc.taxMode === "igst";
   const c = doc.customer;
   const currency = getCurrency(doc.currency);
+  const phoneToDisplay =
+    overridePhone !== undefined
+      ? overridePhone
+      : doc.companyPhone || COMPANY.phone;
 
   /** Stored decimals -> minor units, using this document's currency. */
   const m = (v: string | null) => decimalStringToMinor(v, currency);
@@ -116,7 +126,7 @@ export function PrintSheet({ doc }: { doc: FullDocument }) {
             ) : null}
           </p>
           <p className="text-slate-600">
-            Mobile: {COMPANY.phone}
+            Mobile: {phoneToDisplay}
             {COMPANY.email ? ` | ${COMPANY.email}` : ""}
           </p>
         </div>

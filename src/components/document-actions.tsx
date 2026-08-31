@@ -9,7 +9,12 @@ import {
   deleteDocument,
   updateDocumentStatus,
 } from "@/lib/actions/documents";
-import { Button, Select } from "@/components/ui";
+import { COMPANY, COMPANY_PHONE_OPTIONS } from "@/config/company";
+import {
+  buildCompanyPhone,
+  parseCompanyPhone,
+} from "@/lib/document-defaults";
+import { Button, Select, TextInput } from "@/components/ui";
 
 const STATUSES: Record<string, { value: string; label: string }[]> = {
   quotation: [
@@ -40,16 +45,37 @@ export function DocumentActions({
   number,
   status,
   convertedToId,
+  companyPhone,
+  onPhoneChange,
 }: {
   id: number;
   type: "quotation" | "invoice" | "proforma";
   number: string;
   status: string;
   convertedToId: number | null;
+  companyPhone?: string;
+  onPhoneChange?: (phone: string) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
+
+  const phoneToUse = companyPhone || COMPANY.phone;
+  const parsedPhone = parseCompanyPhone(phoneToUse);
+
+  function togglePhoneOption(opt: string) {
+    if (!onPhoneChange) return;
+    const exists = parsedPhone.selectedOptions.includes(opt);
+    const nextSelected = exists
+      ? parsedPhone.selectedOptions.filter((o) => o !== opt)
+      : [...parsedPhone.selectedOptions, opt];
+    onPhoneChange(buildCompanyPhone(nextSelected, parsedPhone.customPhone));
+  }
+
+  function updateCustomPhone(customText: string) {
+    if (!onPhoneChange) return;
+    onPhoneChange(buildCompanyPhone(parsedPhone.selectedOptions, customText));
+  }
 
   function changeStatus(next: string) {
     startTransition(async () => {
@@ -169,6 +195,53 @@ export function DocumentActions({
           </Button>
         </div>
       </div>
+
+      {onPhoneChange ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Print / PDF Header Phone Number
+            </span>
+            <span className="text-xs text-slate-500">
+              Header preview:{" "}
+              <span className="font-mono font-semibold text-slate-900">
+                Mobile: {phoneToUse || "—"}
+              </span>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {COMPANY_PHONE_OPTIONS.map((opt) => {
+              const isChecked = parsedPhone.selectedOptions.includes(opt);
+              return (
+                <label
+                  key={opt}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer transition select-none ${
+                    isChecked
+                      ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={() => togglePhoneOption(opt)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-slate-900 focus:ring-slate-900 accent-slate-900"
+                  />
+                  <span>{opt}</span>
+                </label>
+              );
+            })}
+            <div className="flex-1 min-w-[200px]">
+              <TextInput
+                placeholder="Or custom phone number..."
+                value={parsedPhone.customPhone}
+                onChange={(e) => updateCustomPhone(e.target.value)}
+                className="text-xs py-1"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {message ? (
         <p className="rounded-lg bg-amber-50 px-3.5 py-2 text-sm text-amber-800">

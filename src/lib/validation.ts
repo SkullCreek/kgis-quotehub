@@ -94,6 +94,7 @@ export const documentSchema = z.object({
   validUntil: z.string().nullable().optional(),
   poNumber: optionalText,
   notes: optionalText,
+  companyPhone: optionalText,
 
   // Export compliance & shipping details (Indian Customs & Sec 16 IGST)
   exportScheme: z.enum(["lut", "paid"]).default("lut").optional(),

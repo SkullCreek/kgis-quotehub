@@ -130,6 +130,7 @@ export const documents = pgTable(
 
     notes: text("notes"),
     poNumber: text("po_number"),
+    companyPhone: text("company_phone"),
 
     /** Computed totals, stored so printed documents never drift. */
     subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),

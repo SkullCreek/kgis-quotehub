@@ -11,6 +11,14 @@
  * ============================================================
  */
 
+export const COMPANY_PHONE_OPTIONS = [
+  "+91-9998726601",
+  "9724485878",
+  "9008474779",
+] as const;
+
+export const DEFAULT_COMPANY_PHONE = "+91-9998726601 / 9724485878";
+
 export const COMPANY = {
   name: "KAVITA GLOBAL INDUSTRIAL SOLUTION",
   tagline: "Tradings and Services",
@@ -36,7 +44,7 @@ export const COMPANY = {
   defaultLutNumber: "",
   defaultLutDate: "",
 
-  phone: "+91-9998726601 / 9724485878",
+  phone: DEFAULT_COMPANY_PHONE,
   email: "",
   website: "",
 

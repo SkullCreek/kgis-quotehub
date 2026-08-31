@@ -49,6 +49,7 @@ export interface EditorValues {
   validUntil: string;
   poNumber: string;
   notes: string;
+  companyPhone: string;
 
   // Export compliance & shipping details
   exportScheme: "lut" | "paid";
@@ -182,6 +183,59 @@ export function flattenSections(sections: EditorSection[]) {
     }
   }
   return out;
+}
+
+import { COMPANY_PHONE_OPTIONS } from "@/config/company";
+
+export function buildCompanyPhone(
+  selectedOptions: string[],
+  customPhone: string,
+): string {
+  const parts = [...selectedOptions];
+  const custom = customPhone.trim();
+  if (custom) {
+    parts.push(custom);
+  }
+  return parts.join(" / ");
+}
+
+export function parseCompanyPhone(phoneStr: string | null | undefined): {
+  selectedOptions: string[];
+  customPhone: string;
+} {
+  if (!phoneStr) {
+    return {
+      selectedOptions: ["+91-9998726601", "9724485878"],
+      customPhone: "",
+    };
+  }
+  const parts = phoneStr
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const selectedOptions: string[] = [];
+  const customParts: string[] = [];
+
+  for (const part of parts) {
+    const matched = COMPANY_PHONE_OPTIONS.find(
+      (opt) =>
+        opt === part ||
+        opt.replace("+91-", "") === part ||
+        `+91-${opt}` === part,
+    );
+    if (matched) {
+      if (!selectedOptions.includes(matched)) {
+        selectedOptions.push(matched);
+      }
+    } else {
+      customParts.push(part);
+    }
+  }
+
+  return {
+    selectedOptions,
+    customPhone: customParts.join(" / "),
+  };
 }
 
 /** Rebuilds sections from a saved document's flat, ordered line list. */

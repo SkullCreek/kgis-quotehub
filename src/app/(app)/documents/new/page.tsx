@@ -70,6 +70,7 @@ export default async function NewDocumentPage({
         : "",
     poNumber: "",
     notes: "",
+    companyPhone: COMPANY.phone,
 
     exportScheme: "lut",
     exportLutNumber: COMPANY.defaultLutNumber,

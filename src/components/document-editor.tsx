@@ -8,13 +8,15 @@ import { saveDocument } from "@/lib/actions/documents";
 import { computeDocument, resolveTaxMode, GST_SLABS } from "@/lib/gst";
 import { formatMoney } from "@/lib/money";
 import { CURRENCIES, getCurrency } from "@/lib/currency";
-import { COMPANY } from "@/config/company";
+import { COMPANY, COMPANY_PHONE_OPTIONS } from "@/config/company";
 import { Button, Field, Select, TextArea, TextInput } from "@/components/ui";
 import {
   blankLine,
   blankSection,
   flattenSections,
   numStr,
+  buildCompanyPhone,
+  parseCompanyPhone,
   CUSTOM_TAX_PRESETS,
   REMARK_PRESETS,
   UNITS,
@@ -56,6 +58,23 @@ export function DocumentEditor({
     customer?.country,
   );
   const isExportDoc = taxMode === "export";
+
+  const parsedPhone = useMemo(
+    () => parseCompanyPhone(values.companyPhone),
+    [values.companyPhone],
+  );
+
+  function togglePhoneOption(opt: string) {
+    const exists = parsedPhone.selectedOptions.includes(opt);
+    const nextSelected = exists
+      ? parsedPhone.selectedOptions.filter((o) => o !== opt)
+      : [...parsedPhone.selectedOptions, opt];
+    set("companyPhone", buildCompanyPhone(nextSelected, parsedPhone.customPhone));
+  }
+
+  function updateCustomPhone(customText: string) {
+    set("companyPhone", buildCompanyPhone(parsedPhone.selectedOptions, customText));
+  }
 
   const flatLines = useMemo(
     () => flattenSections(values.sections),
@@ -450,6 +469,52 @@ export function DocumentEditor({
               )}
             </Select>
           </Field>
+        </div>
+
+        {/* Company Phone Selection for Print Header */}
+        <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Header Phone Number Options (Appears on Print &amp; PDF)
+            </label>
+            <span className="text-xs text-slate-500">
+              Preview:{" "}
+              <span className="font-mono font-semibold text-slate-900">
+                Mobile: {values.companyPhone || "—"}
+              </span>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {COMPANY_PHONE_OPTIONS.map((opt) => {
+              const isChecked = parsedPhone.selectedOptions.includes(opt);
+              return (
+                <label
+                  key={opt}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer transition select-none ${
+                    isChecked
+                      ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={() => togglePhoneOption(opt)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-slate-900 focus:ring-slate-900 accent-slate-900"
+                  />
+                  <span>{opt}</span>
+                </label>
+              );
+            })}
+            <div className="flex-1 min-w-[200px]">
+              <TextInput
+                placeholder="Or type custom phone number..."
+                value={parsedPhone.customPhone}
+                onChange={(e) => updateCustomPhone(e.target.value)}
+                className="text-xs py-1"
+              />
+            </div>
+          </div>
         </div>
       </div>
 
