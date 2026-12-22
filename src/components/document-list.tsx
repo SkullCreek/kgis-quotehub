@@ -5,6 +5,7 @@ import { getCurrency } from "@/lib/currency";
 import { StatusBadge } from "./status-badge";
 import { EmptyState } from "./empty-state";
 import { GenerateChallanButton } from "./generate-challan-button";
+import { DownloadPdfButton } from "./download-pdf-button";
 
 export async function DocumentList({
   type,
@@ -159,6 +160,7 @@ export async function DocumentList({
                         >
                           Edit
                         </Link>
+                        <DownloadPdfButton id={d.id} number={d.number} />
                         {type === "invoice" ? (
                           d.challanId ? (
                             <Link

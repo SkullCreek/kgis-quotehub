@@ -4,6 +4,7 @@ import { formatMoney } from "@/lib/money";
 import { getCurrency } from "@/lib/currency";
 import { StatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/empty-state";
+import { DownloadPdfButton } from "@/components/download-pdf-button";
 
 export const dynamic = "force-dynamic";
 
@@ -139,6 +140,7 @@ export default async function DashboardPage() {
                   <th className="px-4 py-2 font-medium">Date</th>
                   <th className="px-4 py-2 font-medium">Status</th>
                   <th className="px-4 py-2 text-right font-medium">Total</th>
+                  <th className="px-4 py-2" />
                 </tr>
               </thead>
               <tbody>
@@ -179,6 +181,9 @@ export default async function DashboardPage() {
                             currency,
                           )
                         )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <DownloadPdfButton id={d.id} number={d.number} />
                       </td>
                     </tr>
                   );
