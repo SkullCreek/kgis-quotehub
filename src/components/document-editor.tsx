@@ -4,9 +4,13 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { Customer, Product } from "@/db/schema";
-import { saveDocument } from "@/lib/actions/documents";
+import {
+  saveDocument,
+  type ChallanSourceDoc,
+} from "@/lib/actions/documents";
 import { computeDocument, resolveTaxMode, GST_SLABS } from "@/lib/gst";
-import { formatMoney } from "@/lib/money";
+import { computeDocumentProfit } from "@/lib/analytics";
+import { formatMoney, minorToDecimalString } from "@/lib/money";
 import { CURRENCIES, getCurrency } from "@/lib/currency";
 import { COMPANY, COMPANY_PHONE_OPTIONS } from "@/config/company";
 import { Button, Field, Select, TextArea, TextInput } from "@/components/ui";
@@ -14,12 +18,14 @@ import {
   blankLine,
   blankSection,
   flattenSections,
+  groupIntoSections,
   numStr,
   buildCompanyPhone,
   parseCompanyPhone,
   CUSTOM_TAX_PRESETS,
   REMARK_PRESETS,
   UNITS,
+  CHALLAN_REASONS,
   INCOTERMS_PRESETS,
   SHIPMENT_MODES,
   INDIAN_PORTS,
@@ -33,22 +39,35 @@ const num = (v: string) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+const INR = getCurrency("INR");
+
 export function DocumentEditor({
   initial,
   customers,
   products,
+  sourceDocs = [],
 }: {
   initial: EditorValues;
   customers: Customer[];
   products: Product[];
+  sourceDocs?: ChallanSourceDoc[];
 }) {
   const router = useRouter();
   const [values, setValues] = useState<EditorValues>(initial);
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [showInternalPanel, setShowInternalPanel] = useState(
+    () =>
+      num(initial.actualShippingCost) > 0 ||
+      num(initial.otherExpenses) > 0 ||
+      num(initial.inputGst) > 0 ||
+      initial.sections.some((s) => s.items.some((i) => num(i.costPrice) > 0)),
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const isInvoice = values.type === "invoice";
   const isProforma = values.type === "proforma";
+  const isChallan = values.type === "challan";
   const customer = customers.find((c) => c.id === values.customerId) ?? null;
   const currency = getCurrency(values.currency);
 
@@ -107,6 +126,31 @@ export function DocumentEditor({
   );
 
   const money = (minor: number) => formatMoney(minor, currency);
+
+  /** Live internal P&L calculation (never printed on customer documents). */
+  const liveProfit = useMemo(
+    () =>
+      computeDocumentProfit({
+        currency: values.currency,
+        exchangeRate: values.exchangeRate,
+        subtotal: minorToDecimalString(computed.subtotal, currency),
+        discountAmount: minorToDecimalString(computed.discountAmount, currency),
+        shipping: minorToDecimalString(computed.shipping, currency),
+        taxableValue: minorToDecimalString(computed.taxableValue, currency),
+        cgst: minorToDecimalString(computed.cgst, currency),
+        sgst: minorToDecimalString(computed.sgst, currency),
+        igst: minorToDecimalString(computed.igst, currency),
+        total: minorToDecimalString(computed.total, currency),
+        actualShippingCost: values.actualShippingCost,
+        otherExpenses: values.otherExpenses,
+        inputGst: values.inputGst,
+        items: flatLines.map((i) => ({
+          quantity: num(i.quantity),
+          costPrice: num(i.costPrice),
+        })),
+      }),
+    [values, computed, currency, flatLines],
+  );
 
   /** Per-section subtotals, keyed by section index. */
   const sectionTotals = useMemo(() => {
@@ -206,6 +250,7 @@ export function DocumentEditor({
       hsn: p.hsn ?? "",
       unit: p.unit,
       rate: numStr(p.rate),
+      costPrice: numStr(p.costPrice),
       gstRate: numStr(p.gstRate),
     });
   }
@@ -242,6 +287,42 @@ export function DocumentEditor({
     }));
   }
 
+  /** Auto-fills a Delivery Challan from an existing Invoice, Proforma, or Quotation. */
+  function applySourceDocument(sourceIdStr: string) {
+    setSelectedSourceId(sourceIdStr);
+    if (!sourceIdStr) return;
+    const src = sourceDocs.find((d) => String(d.id) === sourceIdStr);
+    if (!src) return;
+
+    const mappedItems = src.items.map((i) => ({
+      productId: i.productId,
+      section: i.section,
+      name: i.name,
+      description: i.description ?? "",
+      remark: i.remark ?? "",
+      hsn: i.hsn ?? "",
+      unit: i.unit || "Nos",
+      quantity: numStr(i.quantity),
+      rate: "0",
+      costPrice: "0",
+      discountPercent: "0",
+      gstRate: "0",
+    }));
+
+    setValues((s) => ({
+      ...s,
+      customerId: src.customerId,
+      machineRef: src.machineRef ?? "",
+      poNumber: src.poNumber || src.number,
+      totalPackages: src.totalPackages ?? "",
+      netWeight: src.netWeight ?? "",
+      grossWeight: src.grossWeight ?? "",
+      notes: src.notes ?? "",
+      companyPhone: src.companyPhone ?? s.companyPhone,
+      sections: groupIntoSections(mappedItems),
+    }));
+  }
+
   function submit() {
     setError(null);
 
@@ -255,6 +336,7 @@ export function DocumentEditor({
       unit: i.unit,
       quantity: num(i.quantity),
       rate: num(i.rate),
+      costPrice: num(i.costPrice),
       discountPercent: num(i.discountPercent),
       gstRate: num(i.gstRate),
     }));
@@ -265,7 +347,7 @@ export function DocumentEditor({
     }
     if (!values.number?.trim()) {
       setError(
-        `${isProforma ? "Proforma" : isInvoice ? "Invoice" : "Quotation"} number is required.`,
+        `${isChallan ? "Challan" : isProforma ? "Proforma" : isInvoice ? "Invoice" : "Quotation"} number is required.`,
       );
       return;
     }
@@ -301,13 +383,19 @@ export function DocumentEditor({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold text-slate-900">
             {values.id ? "Edit" : "New"}{" "}
-            {isProforma
-              ? "proforma invoice"
-              : isInvoice
-                ? "invoice"
-                : "quotation"}
+            {isChallan
+              ? "delivery challan"
+              : isProforma
+                ? "proforma invoice"
+                : isInvoice
+                  ? "invoice"
+                  : "quotation"}
           </h1>
-          {isExportDoc ? (
+          {isChallan ? (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+              No prices printed
+            </span>
+          ) : isExportDoc ? (
             <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
               Export · zero-rated under GST
             </span>
@@ -316,10 +404,10 @@ export function DocumentEditor({
         <div className="flex gap-2 w-full sm:w-auto">
           <Link
             href={
-              isProforma
-                ? "/proformas"
-                : isInvoice
-                  ? "/invoices"
+              isChallan || isInvoice
+                ? "/invoices"
+                : isProforma
+                  ? "/proformas"
                   : "/quotations"
             }
             className="flex-1 sm:flex-none text-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
@@ -338,6 +426,54 @@ export function DocumentEditor({
         </p>
       ) : null}
 
+      {/* ---- Quick Auto-Fill from Existing Invoice / Document (Challans only) ---- */}
+      {isChallan && !values.id && sourceDocs.length > 0 ? (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <label className="block text-xs font-bold uppercase tracking-wider text-indigo-950">
+                Copy items from an existing Invoice / Document
+              </label>
+              <p className="mt-0.5 text-xs text-indigo-700">
+                Pick an invoice below to auto-fill the customer, PO ref, and all
+                items (without prices) — no need to re-type anything.
+              </p>
+              <Select
+                value={selectedSourceId}
+                onChange={(e) => applySourceDocument(e.target.value)}
+                className="mt-2 bg-white"
+              >
+                <option value="">
+                  Select an invoice, proforma, or quotation…
+                </option>
+                {(
+                  [
+                    { type: "invoice", label: "Tax & Export Invoices" },
+                    { type: "proforma", label: "Proforma Invoices" },
+                    { type: "quotation", label: "Quotations" },
+                  ] as const
+                ).map((group) => {
+                  const groupDocs = sourceDocs.filter(
+                    (d) => d.type === group.type,
+                  );
+                  if (groupDocs.length === 0) return null;
+                  return (
+                    <optgroup key={group.type} label={group.label}>
+                      {groupDocs.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.number} — {d.customerName} ({d.items.length} item
+                          {d.items.length === 1 ? "" : "s"}, {d.issueDate})
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+              </Select>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* ---- Header details ---- */}
       <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 lg:grid-cols-3">
         <div className="space-y-3">
@@ -345,11 +481,13 @@ export function DocumentEditor({
             label="Customer"
             hint={
               customer
-                ? isExportDoc
-                  ? `${customer.country} — export, no GST charged.`
-                  : taxMode === "igst"
-                    ? `${customer.state ?? "Other state"} — IGST will be charged.`
-                    : `${customer.state ?? COMPANY.address.state} — CGST + SGST will be charged.`
+                ? isChallan
+                  ? `${[customer.city, customer.state, customer.country].filter(Boolean).join(", ")}`
+                  : isExportDoc
+                    ? `${customer.country} — export, no GST charged.`
+                    : taxMode === "igst"
+                      ? `${customer.state ?? "Other state"} — IGST will be charged.`
+                      : `${customer.state ?? COMPANY.address.state} — CGST + SGST will be charged.`
                 : "Not sure who? Add them under Customers first."
             }
           >
@@ -370,19 +508,21 @@ export function DocumentEditor({
             </Select>
           </Field>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Currency">
-              <Select
-                value={values.currency}
-                onChange={(e) => set("currency", e.target.value)}
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} — {c.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+          <div className={`grid grid-cols-1 ${isChallan ? "" : "sm:grid-cols-2"} gap-3`}>
+            {!isChallan ? (
+              <Field label="Currency">
+                <Select
+                  value={values.currency}
+                  onChange={(e) => set("currency", e.target.value)}
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <Field label="Machine / project ref.">
               <TextInput
                 value={values.machineRef}
@@ -396,27 +536,31 @@ export function DocumentEditor({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:col-span-2">
           <Field
             label={
-              isProforma
-                ? "Proforma number"
-                : isInvoice
-                  ? "Invoice number"
-                  : "Quotation number"
+              isChallan
+                ? "Challan number"
+                : isProforma
+                  ? "Proforma number"
+                  : isInvoice
+                    ? "Invoice number"
+                    : "Quotation number"
             }
           >
             <TextInput
               value={values.number}
               onChange={(e) => set("number", e.target.value)}
               placeholder={
-                isProforma
-                  ? "PI-2026-KGIS001"
-                  : isInvoice
-                    ? "INV-2026-KGIS001"
-                    : "QTN-2026-KGIS001"
+                isChallan
+                  ? "DC-2026-KGIS001"
+                  : isProforma
+                    ? "PI-2026-KGIS001"
+                    : isInvoice
+                      ? "INV-2026-KGIS001"
+                      : "QTN-2026-KGIS001"
               }
             />
           </Field>
 
-          <Field label="Issue date">
+          <Field label={isChallan ? "Challan date" : "Issue date"}>
             <TextInput
               type="date"
               value={values.issueDate}
@@ -424,7 +568,20 @@ export function DocumentEditor({
             />
           </Field>
 
-          {isInvoice ? (
+          {isChallan ? (
+            <Field label="Challan reason">
+              <Select
+                value={values.challanReason}
+                onChange={(e) => set("challanReason", e.target.value)}
+              >
+                {CHALLAN_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : isInvoice ? (
             <Field label="Due date">
               <TextInput
                 type="date"
@@ -455,16 +612,26 @@ export function DocumentEditor({
               onChange={(e) => set("status", e.target.value)}
             >
               <option value="draft">Draft</option>
-              <option value="sent">Sent</option>
-              {isInvoice ? (
+              {isChallan ? (
                 <>
-                  <option value="paid">Paid</option>
+                  <option value="dispatched">Dispatched</option>
+                  <option value="delivered">Delivered</option>
                   <option value="cancelled">Cancelled</option>
                 </>
               ) : (
                 <>
-                  <option value="accepted">Accepted</option>
-                  <option value="rejected">Rejected</option>
+                  <option value="sent">Sent</option>
+                  {isInvoice ? (
+                    <>
+                      <option value="paid">Paid</option>
+                      <option value="cancelled">Cancelled</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="accepted">Accepted</option>
+                      <option value="rejected">Rejected</option>
+                    </>
+                  )}
                 </>
               )}
             </Select>
@@ -518,8 +685,68 @@ export function DocumentEditor({
         </div>
       </div>
 
+      {/* ---- Dispatch & Transport card (Delivery Challan only) ---- */}
+      {isChallan ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="border-b border-slate-100 pb-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Dispatch &amp; Transport Details
+            </h2>
+            <p className="text-xs text-slate-500">
+              Printed on the Delivery Challan. All fields are optional.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Transporter / Courier">
+              <TextInput
+                value={values.transporterName}
+                onChange={(e) => set("transporterName", e.target.value)}
+                placeholder="e.g. VRL Logistics / Blue Dart / Self"
+              />
+            </Field>
+            <Field label="Vehicle number">
+              <TextInput
+                value={values.vehicleNumber}
+                onChange={(e) => set("vehicleNumber", e.target.value)}
+                placeholder="e.g. GJ-15-AB-1234"
+                className="font-mono uppercase"
+              />
+            </Field>
+            <Field label="LR / Docket / AWB no.">
+              <TextInput
+                value={values.lrNumber}
+                onChange={(e) => set("lrNumber", e.target.value)}
+                placeholder="e.g. LR-99812"
+                className="font-mono"
+              />
+            </Field>
+            <Field label="Total packages">
+              <TextInput
+                value={values.totalPackages}
+                onChange={(e) => set("totalPackages", e.target.value)}
+                placeholder="e.g. 4 Boxes / 2 Wooden Crates"
+              />
+            </Field>
+            <Field label="Net weight">
+              <TextInput
+                value={values.netWeight}
+                onChange={(e) => set("netWeight", e.target.value)}
+                placeholder="e.g. 450 Kg"
+              />
+            </Field>
+            <Field label="Gross weight">
+              <TextInput
+                value={values.grossWeight}
+                onChange={(e) => set("grossWeight", e.target.value)}
+                placeholder="e.g. 510 Kg"
+              />
+            </Field>
+          </div>
+        </div>
+      ) : null}
+
       {/* ---- Export & Customs details card ---- */}
-      {isExportDoc ? (
+      {isExportDoc && !isChallan ? (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
             <div>
@@ -674,7 +901,9 @@ export function DocumentEditor({
               className="min-w-64 flex-1 rounded-lg border border-transparent bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900 outline-none focus:border-slate-900 focus:bg-white"
             />
             <span className="text-sm text-slate-500">
-              {money(sectionTotals[si] ?? 0)}
+              {isChallan
+                ? `${section.items.filter((i) => i.name.trim() !== "").length} item(s)`
+                : money(sectionTotals[si] ?? 0)}
             </span>
             <Button variant="secondary" onClick={() => addLine(si)}>
               Add line
@@ -687,7 +916,9 @@ export function DocumentEditor({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] text-sm">
+            <table
+              className={`w-full ${isChallan ? "min-w-[680px]" : "min-w-[1040px]"} text-sm`}
+            >
               <thead>
                 <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
                   <th className="px-3 py-2 font-medium">Item</th>
@@ -695,14 +926,23 @@ export function DocumentEditor({
                   <th className="w-24 px-3 py-2 font-medium">HSN</th>
                   <th className="w-24 px-3 py-2 font-medium">Qty</th>
                   <th className="w-24 px-3 py-2 font-medium">Unit</th>
-                  <th className="w-28 px-3 py-2 font-medium">Rate</th>
-                  <th className="w-20 px-3 py-2 font-medium">Disc %</th>
-                  {!isExportDoc ? (
-                    <th className="w-24 px-3 py-2 font-medium">GST</th>
+                  {!isChallan ? (
+                    <>
+                      <th className="w-28 px-3 py-2 font-medium">Rate</th>
+                      {showInternalPanel ? (
+                        <th className="w-28 px-3 py-2 font-medium text-indigo-700">
+                          Cost (₹)
+                        </th>
+                      ) : null}
+                      <th className="w-20 px-3 py-2 font-medium">Disc %</th>
+                      {!isExportDoc ? (
+                        <th className="w-24 px-3 py-2 font-medium">GST</th>
+                      ) : null}
+                      <th className="w-28 px-3 py-2 text-right font-medium">
+                        Amount
+                      </th>
+                    </>
                   ) : null}
-                  <th className="w-28 px-3 py-2 text-right font-medium">
-                    Amount
-                  </th>
                   <th className="w-10 px-2 py-2" />
                 </tr>
               </thead>
@@ -791,56 +1031,82 @@ export function DocumentEditor({
                           ))}
                         </Select>
                       </td>
-                      <td className="px-3 py-2">
-                        <TextInput
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.rate}
-                          onChange={(e) =>
-                            setLine(si, li, { rate: e.target.value })
-                          }
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <TextInput
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
-                          value={line.discountPercent}
-                          onChange={(e) =>
-                            setLine(si, li, { discountPercent: e.target.value })
-                          }
-                        />
-                      </td>
-                      {!isExportDoc ? (
-                        <td className="px-3 py-2">
-                          <Select
-                            value={line.gstRate}
-                            onChange={(e) =>
-                              setLine(si, li, { gstRate: e.target.value })
-                            }
-                          >
-                            {GST_SLABS.map((s) => (
-                              <option key={s} value={String(s)}>
-                                {s}%
-                              </option>
-                            ))}
-                          </Select>
-                        </td>
+                      {!isChallan ? (
+                        <>
+                          <td className="px-3 py-2">
+                            <TextInput
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={line.rate}
+                              onChange={(e) =>
+                                setLine(si, li, { rate: e.target.value })
+                              }
+                            />
+                          </td>
+                          {showInternalPanel ? (
+                            <td className="px-3 py-2">
+                              <TextInput
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={line.costPrice}
+                                onChange={(e) =>
+                                  setLine(si, li, { costPrice: e.target.value })
+                                }
+                                placeholder="0"
+                                className="border-indigo-200 bg-indigo-50/40"
+                              />
+                            </td>
+                          ) : null}
+                          <td className="px-3 py-2">
+                            <TextInput
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="100"
+                              value={line.discountPercent}
+                              onChange={(e) =>
+                                setLine(si, li, {
+                                  discountPercent: e.target.value,
+                                })
+                              }
+                            />
+                          </td>
+                          {!isExportDoc ? (
+                            <td className="px-3 py-2">
+                              <Select
+                                value={line.gstRate}
+                                onChange={(e) =>
+                                  setLine(si, li, { gstRate: e.target.value })
+                                }
+                              >
+                                {GST_SLABS.map((s) => (
+                                  <option key={s} value={String(s)}>
+                                    {s}%
+                                  </option>
+                                ))}
+                              </Select>
+                            </td>
+                          ) : null}
+                          <td className="px-3 py-2 text-right">
+                            <div className="pt-1.5 font-medium text-slate-900">
+                              {money(computedLine?.lineTotal ?? 0)}
+                            </div>
+                            {!isExportDoc && computedLine?.lineTax ? (
+                              <div className="text-xs text-slate-400">
+                                incl.{" "}
+                                {formatMoney(
+                                  computedLine.lineTax,
+                                  currency,
+                                  false,
+                                )}{" "}
+                                tax
+                              </div>
+                            ) : null}
+                          </td>
+                        </>
                       ) : null}
-                      <td className="px-3 py-2 text-right">
-                        <div className="pt-1.5 font-medium text-slate-900">
-                          {money(computedLine?.lineTotal ?? 0)}
-                        </div>
-                        {!isExportDoc && computedLine?.lineTax ? (
-                          <div className="text-xs text-slate-400">
-                            incl. {formatMoney(computedLine.lineTax, currency, false)}{" "}
-                            tax
-                          </div>
-                        ) : null}
-                      </td>
                       <td className="px-2 py-2 text-right">
                         <button
                           onClick={() => removeLine(si, li)}
@@ -865,11 +1131,301 @@ export function DocumentEditor({
         ))}
       </datalist>
 
-      <Button variant="secondary" onClick={addSection}>
-        Add section
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="secondary" onClick={addSection}>
+          Add section
+        </Button>
+        {!isChallan ? (
+          <Button
+            variant="secondary"
+            onClick={() => setShowInternalPanel((v) => !v)}
+            className={
+              showInternalPanel
+                ? "border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                : "border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+            }
+          >
+            {showInternalPanel
+              ? "Hide Buying Cost & Profit"
+              : "Enter Buying Cost, GST Paid & Shipping (Not Printed)"}
+          </Button>
+        ) : null}
+      </div>
 
-      {/* ---- Charges, custom taxes, totals ---- */}
+      {/* ---- Internal Cost, Buying Price, Shipping & Live Profit Panel (Never Printed) ---- */}
+      {showInternalPanel && !isChallan ? (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
+            <div>
+              <h2 className="text-sm font-semibold text-indigo-950">
+                Internal Buying Cost, GST Paid, Shipping &amp; Live Profit
+              </h2>
+              <p className="text-xs text-indigo-700">
+                Strictly internal — never printed on customer quotations or
+                invoices. Enter what you paid your supplier for each item below.
+              </p>
+            </div>
+            {liveProfit.hasCostData ? (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  liveProfit.netMarginPct >= 20
+                    ? "bg-emerald-100 text-emerald-800"
+                    : liveProfit.netMarginPct >= 10
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-red-100 text-red-800"
+                }`}
+              >
+                Est. Net Profit: {formatMoney(liveProfit.netProfitInr, INR)} (
+                {liveProfit.netMarginPct}%)
+              </span>
+            ) : null}
+          </div>
+
+          {/* Per-item Buying Cost Table (synced with line items) */}
+          <div className="rounded-lg border border-indigo-100 bg-white overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3 py-2">
+              <span className="text-xs font-semibold text-slate-800">
+                1. Item Buying Costs (Purchase Price from Supplier, Excl. GST)
+              </span>
+              <span className="text-xs font-medium text-slate-600">
+                Total Buying Cost:{" "}
+                <strong className="text-slate-900">
+                  {formatMoney(liveProfit.cogsInr, INR)}
+                </strong>
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[600px] text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left uppercase tracking-wide text-slate-500">
+                    <th className="px-3 py-2 font-medium">Item</th>
+                    <th className="w-20 px-3 py-2 text-right font-medium">Qty</th>
+                    <th className="w-28 px-3 py-2 text-right font-medium">
+                      Sell Rate ({currency.code})
+                    </th>
+                    <th className="w-36 px-3 py-2 font-medium text-indigo-700">
+                      Buying Cost / Unit (₹)
+                    </th>
+                    <th className="w-28 px-3 py-2 text-right font-medium">
+                      Total Cost (₹)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {values.sections.flatMap((section, si) =>
+                    section.items.map((line, li) => {
+                      if (!line.name.trim()) return null;
+                      const qty = num(line.quantity);
+                      const unitCost = num(line.costPrice);
+                      const rowCostPaise = Math.round(qty * unitCost * 100);
+                      return (
+                        <tr
+                          key={`${si}-${li}`}
+                          className="border-b border-slate-100 last:border-0"
+                        >
+                          <td className="px-3 py-2 font-medium text-slate-800">
+                            {line.name}
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            {line.quantity} {line.unit}
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            {line.rate || "0"}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <TextInput
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={line.costPrice}
+                              onChange={(e) =>
+                                setLine(si, li, { costPrice: e.target.value })
+                              }
+                              placeholder="Enter buying rate ₹"
+                              className="border-indigo-200 bg-indigo-50/30 py-1 text-xs"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                            {formatMoney(rowCostPaise, INR)}
+                          </td>
+                        </tr>
+                      );
+                    }),
+                  )}
+                  {flatLines.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="px-3 py-4 text-center text-slate-400"
+                      >
+                        Add at least one item above to enter its buying cost.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 2. GST Paid (ITC), Actual Shipping, Other Expenses & Export FX */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                2. GST Paid to Supplier, Shipping &amp; Other Expenses
+              </span>
+              {liveProfit.cogsInr > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const estItc = flatLines.reduce((sum, l) => {
+                      const rowCost = num(l.quantity) * num(l.costPrice);
+                      const gst = num(l.gstRate);
+                      return sum + (rowCost * gst) / 100;
+                    }, 0);
+                    set("inputGst", estItc.toFixed(2));
+                  }}
+                  className="rounded-md border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"
+                >
+                  Auto-calculate Input GST from buying costs
+                </button>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field
+                label="GST paid to supplier / ITC (₹)"
+                hint="Input GST you paid when buying these items."
+              >
+                <TextInput
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={values.inputGst}
+                  onChange={(e) => set("inputGst", e.target.value)}
+                />
+              </Field>
+
+              <Field
+                label="Actual shipping paid (₹)"
+                hint="Freight / courier cost paid by KGIS."
+              >
+                <TextInput
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={values.actualShippingCost}
+                  onChange={(e) => set("actualShippingCost", e.target.value)}
+                />
+              </Field>
+
+              <Field
+                label="Other expenses (₹)"
+                hint="Packing, CHA, insurance, bank charges."
+              >
+                <TextInput
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={values.otherExpenses}
+                  onChange={(e) => set("otherExpenses", e.target.value)}
+                />
+              </Field>
+
+              {values.currency !== "INR" ? (
+                <Field
+                  label={`Internal FX rate (₹ per 1 ${values.currency})`}
+                  hint="Used to convert export revenue to INR in Analytics."
+                >
+                  <TextInput
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={values.exchangeRate}
+                    onChange={(e) => set("exchangeRate", e.target.value)}
+                    placeholder="e.g. 84.50"
+                  />
+                </Field>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 rounded-lg border border-indigo-100 bg-white p-3 text-xs">
+            <div>
+              <div className="text-slate-500">Selling Revenue (Excl. Tax)</div>
+              <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                {formatMoney(liveProfit.revenueInr, INR)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Buying Cost (COGS)</div>
+              <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                {formatMoney(liveProfit.cogsInr, INR)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Shipping P&amp;L</div>
+              <div
+                className={`mt-0.5 text-sm font-semibold ${
+                  liveProfit.shippingPnlInr < 0
+                    ? "text-red-600"
+                    : liveProfit.shippingPnlInr > 0
+                      ? "text-emerald-700"
+                      : "text-slate-900"
+                }`}
+              >
+                {liveProfit.shippingPnlInr > 0 ? "+" : ""}
+                {formatMoney(liveProfit.shippingPnlInr, INR)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Net GST Payable</div>
+              <div className="mt-0.5 text-sm font-semibold text-indigo-700">
+                {formatMoney(liveProfit.netGstPayableInr, INR)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Projected Net Profit</div>
+              <div
+                className={`mt-0.5 text-sm font-semibold ${
+                  liveProfit.netProfitInr < 0 ? "text-red-600" : "text-emerald-700"
+                }`}
+              >
+                {formatMoney(liveProfit.netProfitInr, INR)} ({liveProfit.netMarginPct}%)
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ---- Charges, custom taxes, totals (hidden for Delivery Challans) ---- */}
+      {isChallan ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+          <Field
+            label="Delivery instructions / notes"
+            hint="Printed below the items table on the Delivery Challan."
+          >
+            <TextArea
+              rows={3}
+              value={values.notes}
+              onChange={(e) => set("notes", e.target.value)}
+              placeholder="Handle with care. Verify items upon delivery."
+            />
+          </Field>
+          <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+            <span className="text-sm text-slate-600">
+              Total items:{" "}
+              <strong className="text-slate-900">{flatLines.length}</strong>{" "}
+              line{flatLines.length === 1 ? "" : "s"} · Total qty:{" "}
+              <strong className="text-slate-900">
+                {flatLines.reduce((sum, l) => sum + num(l.quantity), 0)}
+              </strong>
+            </span>
+            <Button onClick={submit} disabled={pending}>
+              {pending ? "Saving…" : "Save delivery challan"}
+            </Button>
+          </div>
+        </div>
+      ) : (
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -1050,10 +1606,13 @@ export function DocumentEditor({
           </dl>
 
           <Button className="mt-4 w-full" onClick={submit} disabled={pending}>
-            {pending ? "Saving…" : `Save ${isInvoice ? "invoice" : "quotation"}`}
+            {pending
+              ? "Saving…"
+              : `Save ${isProforma ? "proforma" : isInvoice ? "invoice" : "quotation"}`}
           </Button>
         </div>
       </div>
+      )}
     </div>
   );
 }

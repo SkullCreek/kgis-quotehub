@@ -96,6 +96,11 @@ export const COMPANY = {
       "Interest @18% p.a. will be charged on payments overdue beyond the due date.",
       "Goods once sold will not be taken back or exchanged.",
     ],
+    challan: [
+      "Goods are dispatched against this delivery challan for delivery only.",
+      "Please verify item quantities and condition upon receipt and sign below.",
+      "This is a Delivery Challan and not a Tax Invoice or demand for payment.",
+    ],
     /** Appended only when the document is an export. */
     export: [
       "This is a zero-rated supply of goods exported out of India.",
@@ -114,6 +119,7 @@ export const COMPANY = {
     quotationPrefix: "QTN",
     proformaPrefix: "PI",
     invoicePrefix: "INV",
+    challanPrefix: "DC",
     series: "KGIS",
     /** Change this each year. The sequence keeps counting up regardless. */
     year: "2026",

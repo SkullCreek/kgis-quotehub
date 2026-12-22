@@ -54,6 +54,7 @@ export const productSchema = z.object({
   hsn: optionalText,
   unit: z.string().trim().min(1).default("Nos"),
   rate: z.coerce.number().min(0, "Rate cannot be negative."),
+  costPrice: z.coerce.number().min(0, "Cost price cannot be negative.").default(0),
   gstRate: z.coerce.number().min(0).max(100),
   isActive: z.coerce.boolean().default(true),
 });
@@ -68,6 +69,7 @@ export const lineItemSchema = z.object({
   unit: z.string().trim().default("Nos"),
   quantity: z.coerce.number().gt(0, "Quantity must be more than zero."),
   rate: z.coerce.number().min(0),
+  costPrice: z.coerce.number().min(0).default(0),
   discountPercent: z.coerce.number().min(0).max(100).default(0),
   gstRate: z.coerce.number().min(0).max(100),
 });
@@ -79,10 +81,19 @@ export const customTaxSchema = z.object({
 
 export const documentSchema = z.object({
   id: z.coerce.number().int().positive().optional(),
-  type: z.enum(["quotation", "invoice", "proforma"]),
+  type: z.enum(["quotation", "invoice", "proforma", "challan"]),
   number: z.string().trim().min(1, "Document number is required."),
   status: z
-    .enum(["draft", "sent", "accepted", "rejected", "paid", "cancelled"])
+    .enum([
+      "draft",
+      "sent",
+      "accepted",
+      "rejected",
+      "paid",
+      "dispatched",
+      "delivered",
+      "cancelled",
+    ])
     .default("draft"),
   customerId: z.coerce.number().int().positive({
     message: "Pick a customer first.",
@@ -109,8 +120,18 @@ export const documentSchema = z.object({
   netWeight: optionalText,
   grossWeight: optionalText,
 
+  // Delivery Challan dispatch & transport fields
+  challanReason: optionalText,
+  transporterName: optionalText,
+  vehicleNumber: optionalText,
+  lrNumber: optionalText,
+
   discountPercent: z.coerce.number().min(0).max(100).default(0),
   shipping: z.coerce.number().min(0).default(0),
+  actualShippingCost: z.coerce.number().min(0).default(0),
+  otherExpenses: z.coerce.number().min(0).default(0),
+  inputGst: z.coerce.number().min(0).default(0),
+  exchangeRate: z.coerce.number().gt(0, "Exchange rate must be greater than zero.").default(1),
   customTaxes: z.array(customTaxSchema).default([]),
   items: z.array(lineItemSchema).min(1, "Add at least one line item."),
 });

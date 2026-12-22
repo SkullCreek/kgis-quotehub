@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { listCustomers } from "@/lib/actions/customers";
 import { listProducts } from "@/lib/actions/products";
-import { previewNextDocumentNumber } from "@/lib/actions/documents";
+import {
+  listSourceDocumentsForChallan,
+  previewNextDocumentNumber,
+} from "@/lib/actions/documents";
 import { DocumentEditor } from "@/components/document-editor";
 import {
   blankSection,
@@ -23,12 +26,15 @@ export default async function NewDocumentPage({
       ? "invoice"
       : params.type === "proforma"
         ? "proforma"
-        : "quotation";
+        : params.type === "challan"
+          ? "challan"
+          : "quotation";
 
-  const [customers, products, documentNumber] = await Promise.all([
+  const [customers, products, documentNumber, sourceDocs] = await Promise.all([
     listCustomers(),
     listProducts(),
     previewNextDocumentNumber(type),
+    type === "challan" ? listSourceDocumentsForChallan() : Promise.resolve([]),
   ]);
 
   if (customers.length === 0) {
@@ -84,8 +90,17 @@ export default async function NewDocumentPage({
     netWeight: "",
     grossWeight: "",
 
+    challanReason: "Supply of Goods (Delivery)",
+    transporterName: "",
+    vehicleNumber: "",
+    lrNumber: "",
+
     discountPercent: "0",
     shipping: "0",
+    actualShippingCost: "0",
+    otherExpenses: "0",
+    inputGst: "0",
+    exchangeRate: "1",
     customTaxes: [],
     sections: [blankSection()],
   };
@@ -95,6 +110,7 @@ export default async function NewDocumentPage({
       initial={initial}
       customers={customers}
       products={products}
+      sourceDocs={sourceDocs}
     />
   );
 }

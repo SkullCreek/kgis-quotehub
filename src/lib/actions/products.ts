@@ -57,6 +57,7 @@ export async function saveProduct(
     hsn: v.hsn ?? null,
     unit: v.unit,
     rate: v.rate.toFixed(2),
+    costPrice: v.costPrice.toFixed(2),
     gstRate: v.gstRate.toFixed(2),
     isActive: v.isActive ? 1 : 0,
   };
@@ -65,6 +66,7 @@ export async function saveProduct(
     if (v.id) {
       await db.update(products).set(payload).where(eq(products.id, v.id));
       revalidatePath("/products");
+      revalidatePath("/analytics");
       return { ok: true, data: { id: v.id } };
     }
     const inserted = await db
@@ -72,6 +74,7 @@ export async function saveProduct(
       .values(payload)
       .returning({ id: products.id });
     revalidatePath("/products");
+    revalidatePath("/analytics");
     return { ok: true, data: { id: inserted[0].id } };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

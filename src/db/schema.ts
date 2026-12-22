@@ -14,6 +14,7 @@ export const docTypeEnum = pgEnum("doc_type", [
   "quotation",
   "invoice",
   "proforma",
+  "challan",
 ]);
 export const docStatusEnum = pgEnum("doc_status", [
   "draft",
@@ -21,6 +22,8 @@ export const docStatusEnum = pgEnum("doc_status", [
   "accepted",
   "rejected",
   "paid",
+  "dispatched",
+  "delivered",
   "cancelled",
 ]);
 
@@ -55,6 +58,10 @@ export const products = pgTable("products", {
   unit: text("unit").default("Nos").notNull(),
   /** Rate per unit, exclusive of GST. */
   rate: numeric("rate", { precision: 14, scale: 2 }).default("0").notNull(),
+  /** Internal purchase/buying cost per unit in INR. Never printed on documents. */
+  costPrice: numeric("cost_price", { precision: 14, scale: 2 })
+    .default("0")
+    .notNull(),
   /** GST slab percentage: 0, 5, 12, 18, 28. */
   gstRate: numeric("gst_rate", { precision: 5, scale: 2 })
     .default("18")
@@ -111,6 +118,12 @@ export const documents = pgTable(
     netWeight: text("net_weight"),
     grossWeight: text("gross_weight"),
 
+    /** Delivery Challan dispatch & transport fields */
+    challanReason: text("challan_reason"),
+    transporterName: text("transporter_name"),
+    vehicleNumber: text("vehicle_number"),
+    lrNumber: text("lr_number"),
+
     /**
      * Named taxes entered by hand, stored as JSON:
      * [{ "name": "VAT", "percent": 5 }]. Each is a percentage of the
@@ -126,6 +139,24 @@ export const documents = pgTable(
     /** Flat charge added before tax, e.g. freight or packing. */
     shipping: numeric("shipping", { precision: 14, scale: 2 })
       .default("0")
+      .notNull(),
+
+    /** Internal financial tracking (never printed on customer documents). */
+    actualShippingCost: numeric("actual_shipping_cost", {
+      precision: 14,
+      scale: 2,
+    })
+      .default("0")
+      .notNull(),
+    otherExpenses: numeric("other_expenses", { precision: 14, scale: 2 })
+      .default("0")
+      .notNull(),
+    inputGst: numeric("input_gst", { precision: 14, scale: 2 })
+      .default("0")
+      .notNull(),
+    /** Internal INR per 1 unit of document currency (1 for INR). */
+    exchangeRate: numeric("exchange_rate", { precision: 12, scale: 4 })
+      .default("1")
       .notNull(),
 
     notes: text("notes"),
@@ -148,6 +179,8 @@ export const documents = pgTable(
 
     /** Set when a quotation/proforma has been converted, pointing at the new document. */
     convertedToId: integer("converted_to_id"),
+    /** Set on an invoice once its delivery challan has been generated. */
+    challanId: integer("challan_id"),
 
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -187,6 +220,10 @@ export const lineItems = pgTable(
 
     quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
     rate: numeric("rate", { precision: 14, scale: 2 }).notNull(),
+    /** Internal buying cost per unit (never printed on customer documents). */
+    costPrice: numeric("cost_price", { precision: 14, scale: 2 })
+      .default("0")
+      .notNull(),
     /** Per-line discount percentage. */
     discountPercent: numeric("discount_percent", { precision: 5, scale: 2 })
       .default("0")

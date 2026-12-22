@@ -6,6 +6,7 @@ import Link from "next/link";
 import {
   convertToInvoice,
   convertToProforma,
+  createDeliveryChallan,
   deleteDocument,
   updateDocumentStatus,
 } from "@/lib/actions/documents";
@@ -37,6 +38,12 @@ const STATUSES: Record<string, { value: string; label: string }[]> = {
     { value: "paid", label: "Paid" },
     { value: "cancelled", label: "Cancelled" },
   ],
+  challan: [
+    { value: "draft", label: "Draft" },
+    { value: "dispatched", label: "Dispatched" },
+    { value: "delivered", label: "Delivered" },
+    { value: "cancelled", label: "Cancelled" },
+  ],
 };
 
 export function DocumentActions({
@@ -45,14 +52,16 @@ export function DocumentActions({
   number,
   status,
   convertedToId,
+  challanId,
   companyPhone,
   onPhoneChange,
 }: {
   id: number;
-  type: "quotation" | "invoice" | "proforma";
+  type: "quotation" | "invoice" | "proforma" | "challan";
   number: string;
   status: string;
   convertedToId: number | null;
+  challanId?: number | null;
   companyPhone?: string;
   onPhoneChange?: (phone: string) => void;
 }) {
@@ -81,9 +90,29 @@ export function DocumentActions({
     startTransition(async () => {
       const result = await updateDocumentStatus(
         id,
-        next as "draft" | "sent" | "accepted" | "rejected" | "paid" | "cancelled",
+        next as
+          | "draft"
+          | "sent"
+          | "accepted"
+          | "rejected"
+          | "paid"
+          | "dispatched"
+          | "delivered"
+          | "cancelled",
       );
       if (!result.ok) setMessage(result.error);
+      router.refresh();
+    });
+  }
+
+  function makeChallan() {
+    startTransition(async () => {
+      const result = await createDeliveryChallan(id);
+      if (!result.ok) {
+        setMessage(result.error);
+        return;
+      }
+      router.push(`/documents/${result.data.id}`);
       router.refresh();
     });
   }
@@ -125,7 +154,9 @@ export function DocumentActions({
           ? "/invoices"
           : type === "proforma"
             ? "/proformas"
-            : "/quotations",
+            : type === "challan"
+              ? "/challans"
+              : "/quotations",
       );
       router.refresh();
     });
@@ -172,6 +203,21 @@ export function DocumentActions({
             <Button variant="secondary" onClick={convertToTaxInvoice} disabled={pending} className="w-full sm:w-auto">
               Convert to invoice
             </Button>
+          ) : null}
+
+          {type === "invoice" && !challanId ? (
+            <Button variant="secondary" onClick={makeChallan} disabled={pending} className="w-full sm:w-auto">
+              Generate delivery challan
+            </Button>
+          ) : null}
+
+          {type === "invoice" && challanId ? (
+            <Link
+              href={`/documents/${challanId}`}
+              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-sm font-medium text-emerald-700 transition hover:bg-emerald-100 text-center w-full sm:w-auto"
+            >
+              Challan already generated · View
+            </Link>
           ) : null}
 
           {convertedToId ? (

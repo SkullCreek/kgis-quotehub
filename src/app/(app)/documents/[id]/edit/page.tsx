@@ -59,8 +59,17 @@ export default async function EditDocumentPage({
     netWeight: doc.netWeight ?? "",
     grossWeight: doc.grossWeight ?? "",
 
+    challanReason: doc.challanReason ?? "Supply of Goods (Delivery)",
+    transporterName: doc.transporterName ?? "",
+    vehicleNumber: doc.vehicleNumber ?? "",
+    lrNumber: doc.lrNumber ?? "",
+
     discountPercent: numStr(doc.discountPercent),
     shipping: numStr(doc.shipping),
+    actualShippingCost: numStr(doc.actualShippingCost),
+    otherExpenses: numStr(doc.otherExpenses),
+    inputGst: numStr(doc.inputGst),
+    exchangeRate: numStr(doc.exchangeRate) === "0" ? "1" : numStr(doc.exchangeRate),
     customTaxes: doc.parsedCustomTaxes.map((t) => ({
       name: t.name,
       percent: numStr(t.percent),
@@ -76,6 +85,7 @@ export default async function EditDocumentPage({
         unit: i.unit,
         quantity: numStr(i.quantity),
         rate: numStr(i.rate),
+        costPrice: numStr(i.costPrice),
         discountPercent: numStr(i.discountPercent),
         gstRate: numStr(i.gstRate),
       })),

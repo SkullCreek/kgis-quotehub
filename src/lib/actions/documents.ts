@@ -16,8 +16,9 @@ import { getCurrency } from "@/lib/currency";
 import { COMPANY } from "@/config/company";
 import { isAuthenticated, requireAuthAction } from "@/lib/auth";
 import type { ActionResult } from "./customers";
+import type { AnalyticsDocInput } from "@/lib/analytics";
 
-export type DocType = "quotation" | "invoice" | "proforma";
+export type DocType = "quotation" | "invoice" | "proforma" | "challan";
 
 /** Frozen copy of the customer, written onto the document at save time. */
 export interface CustomerSnapshot {
@@ -43,7 +44,7 @@ async function nextSequence(type: DocType): Promise<number> {
   return (rows[0]?.maxSeq ?? 0) + 1;
 }
 
-/** Builds e.g. QTN-2026-KGIS010 or PI-2026-KGIS010 from the numbering config. */
+/** Builds e.g. QTN-2026-KGIS010, PI-2026-KGIS010, DC-2026-KGIS010 from the numbering config. */
 function formatNumber(type: DocType, seq: number): string {
   const n = COMPANY.numbering;
   const prefix =
@@ -51,7 +52,9 @@ function formatNumber(type: DocType, seq: number): string {
       ? n.invoicePrefix
       : type === "proforma"
         ? n.proformaPrefix
-        : n.quotationPrefix;
+        : type === "challan"
+          ? n.challanPrefix
+          : n.quotationPrefix;
   const padded = String(seq).padStart(n.pad, "0");
   return [prefix, n.year, `${n.series}${padded}`].filter(Boolean).join("-");
 }
@@ -116,6 +119,7 @@ export async function listDocuments(opts?: { type?: DocType; query?: string }) {
       taxMode: documents.taxMode,
       machineRef: documents.machineRef,
       convertedToId: documents.convertedToId,
+      challanId: documents.challanId,
       customerName: customers.name,
       customerId: customers.id,
     })
@@ -209,12 +213,14 @@ export async function saveDocument(
     customer.country,
   );
 
+  const isChallan = v.type === "challan";
+
   const computed = computeDocument({
     taxMode,
     currency,
-    discountPercent: v.discountPercent,
-    shipping: v.shipping,
-    customTaxes: v.customTaxes,
+    discountPercent: isChallan ? 0 : v.discountPercent,
+    shipping: isChallan ? 0 : v.shipping,
+    customTaxes: isChallan ? [] : v.customTaxes,
     lines: v.items.map((i) => ({
       name: i.name,
       description: i.description ?? null,
@@ -223,9 +229,9 @@ export async function saveDocument(
       hsn: i.hsn ?? null,
       unit: i.unit,
       quantity: i.quantity,
-      rate: i.rate,
-      discountPercent: i.discountPercent,
-      gstRate: i.gstRate,
+      rate: isChallan ? 0 : i.rate,
+      discountPercent: isChallan ? 0 : i.discountPercent,
+      gstRate: isChallan ? 0 : i.gstRate,
     })),
   });
 
@@ -274,9 +280,19 @@ export async function saveDocument(
     netWeight: v.netWeight ?? null,
     grossWeight: v.grossWeight ?? null,
 
+    // Delivery Challan dispatch & transport fields
+    challanReason: v.challanReason ?? null,
+    transporterName: v.transporterName ?? null,
+    vehicleNumber: v.vehicleNumber ?? null,
+    lrNumber: v.lrNumber ?? null,
+
     taxMode,
-    discountPercent: v.discountPercent.toFixed(2),
-    shipping: v.shipping.toFixed(2),
+    discountPercent: (isChallan ? 0 : v.discountPercent).toFixed(2),
+    shipping: (isChallan ? 0 : v.shipping).toFixed(2),
+    actualShippingCost: (isChallan ? 0 : v.actualShippingCost).toFixed(2),
+    otherExpenses: (isChallan ? 0 : v.otherExpenses).toFixed(2),
+    inputGst: (isChallan ? 0 : v.inputGst).toFixed(2),
+    exchangeRate: (isChallan || currency.code === "INR" ? 1 : v.exchangeRate).toFixed(4),
     customTaxes: JSON.stringify(
       computed.customTaxes.map((t) => ({
         name: t.name,
@@ -361,6 +377,7 @@ export async function saveDocument(
         unit: l.unit,
         quantity: String(l.quantity),
         rate: money(l.rate),
+        costPrice: v.items[index].costPrice.toFixed(2),
         discountPercent: l.discountPercent.toFixed(2),
         gstRate: l.gstRate.toFixed(2),
         lineSubtotal: money(l.lineSubtotal),
@@ -370,9 +387,12 @@ export async function saveDocument(
       })),
     );
 
+    revalidatePath("/");
+    revalidatePath("/analytics");
     revalidatePath("/quotations");
     revalidatePath("/proformas");
     revalidatePath("/invoices");
+    revalidatePath("/challans");
     revalidatePath(`/documents/${documentId}`);
     return { ok: true, data: { id: documentId, number: documentNumber } };
   } catch (e) {
@@ -442,6 +462,10 @@ export async function convertToProforma(
       grossWeight: source.grossWeight,
       discountPercent: source.discountPercent,
       shipping: source.shipping,
+      actualShippingCost: source.actualShippingCost,
+      otherExpenses: source.otherExpenses,
+      inputGst: source.inputGst,
+      exchangeRate: source.exchangeRate,
       customTaxes: source.customTaxes,
       notes: source.notes,
       poNumber: source.poNumber,
@@ -472,6 +496,7 @@ export async function convertToProforma(
           unit: i.unit,
           quantity: i.quantity,
           rate: i.rate,
+          costPrice: i.costPrice,
           discountPercent: i.discountPercent,
           gstRate: i.gstRate,
           lineSubtotal: i.lineSubtotal,
@@ -487,6 +512,8 @@ export async function convertToProforma(
       .set({ convertedToId: proformaId, status: "accepted" })
       .where(eq(documents.id, quotationId));
 
+    revalidatePath("/");
+    revalidatePath("/analytics");
     revalidatePath("/quotations");
     revalidatePath("/proformas");
     revalidatePath("/invoices");
@@ -507,8 +534,8 @@ export async function convertToInvoice(
 
   const source = await getDocument(sourceId);
   if (!source) return { ok: false, error: "Document not found." };
-  if (source.type === "invoice") {
-    return { ok: false, error: "Invoices cannot be converted to another invoice." };
+  if (source.type === "invoice" || source.type === "challan") {
+    return { ok: false, error: "This document cannot be converted to an invoice." };
   }
   if (source.convertedToId) {
     return {
@@ -544,6 +571,10 @@ export async function convertToInvoice(
       grossWeight: source.grossWeight,
       discountPercent: source.discountPercent,
       shipping: source.shipping,
+      actualShippingCost: source.actualShippingCost,
+      otherExpenses: source.otherExpenses,
+      inputGst: source.inputGst,
+      exchangeRate: source.exchangeRate,
       customTaxes: source.customTaxes,
       notes: source.notes,
       poNumber: source.poNumber,
@@ -574,6 +605,7 @@ export async function convertToInvoice(
           unit: i.unit,
           quantity: i.quantity,
           rate: i.rate,
+          costPrice: i.costPrice,
           discountPercent: i.discountPercent,
           gstRate: i.gstRate,
           lineSubtotal: i.lineSubtotal,
@@ -589,6 +621,8 @@ export async function convertToInvoice(
       .set({ convertedToId: invoiceId, status: "accepted" })
       .where(eq(documents.id, sourceId));
 
+    revalidatePath("/");
+    revalidatePath("/analytics");
     revalidatePath("/quotations");
     revalidatePath("/proformas");
     revalidatePath("/invoices");
@@ -598,9 +632,133 @@ export async function convertToInvoice(
   }
 }
 
+/**
+ * Copies any quotation, proforma, or invoice into a price-free Delivery Challan.
+ * Does NOT lock or modify the source document's `convertedToId`.
+ */
+export async function createDeliveryChallan(
+  sourceId: number,
+): Promise<ActionResult<{ id: number; number: string }>> {
+  const authErr = await requireAuthAction();
+  if (authErr) return authErr;
+
+  const source = await getDocument(sourceId);
+  if (!source) return { ok: false, error: "Source invoice not found." };
+  if (source.type !== "invoice") {
+    return {
+      ok: false,
+      error: "Delivery challans can only be generated from invoices.",
+    };
+  }
+  if (source.challanId) {
+    return {
+      ok: false,
+      error: "Challan already generated for this invoice.",
+    };
+  }
+
+  const now = new Date();
+
+  try {
+    const { id: challanId, number } = await insertWithNextNumber("challan", {
+      type: "challan",
+      status: "draft",
+      customerId: source.customerId,
+      customerSnapshot: source.customerSnapshot,
+      currency: "INR",
+      machineRef: source.machineRef,
+      issueDate: now,
+      dueDate: null,
+      validUntil: null,
+      taxMode: source.taxMode,
+      exportScheme: null,
+      exportLutNumber: null,
+      exportLutDate: null,
+      portOfLoading: source.portOfLoading,
+      portOfDischarge: source.portOfDischarge,
+      incoterms: source.incoterms,
+      modeOfShipment: source.modeOfShipment,
+      countryOfOrigin: source.countryOfOrigin,
+      totalPackages: source.totalPackages,
+      netWeight: source.netWeight,
+      grossWeight: source.grossWeight,
+      challanReason: "Supply of Goods (Delivery)",
+      transporterName: null,
+      vehicleNumber: null,
+      lrNumber: null,
+      discountPercent: "0.00",
+      shipping: "0.00",
+      actualShippingCost: "0.00",
+      otherExpenses: "0.00",
+      inputGst: "0.00",
+      exchangeRate: "1.0000",
+      customTaxes: "[]",
+      notes: source.notes,
+      poNumber: source.poNumber || source.number,
+      companyPhone: source.companyPhone,
+      subtotal: "0.00",
+      discountAmount: "0.00",
+      taxableValue: "0.00",
+      cgst: "0.00",
+      sgst: "0.00",
+      igst: "0.00",
+      customTaxTotal: "0.00",
+      roundOff: "0.00",
+      total: "0.00",
+      updatedAt: now,
+    });
+
+    if (source.items.length) {
+      await db.insert(lineItems).values(
+        source.items.map((i) => ({
+          documentId: challanId,
+          productId: i.productId,
+          position: i.position,
+          section: i.section,
+          name: i.name,
+          description: i.description,
+          remark: i.remark,
+          hsn: i.hsn,
+          unit: i.unit,
+          quantity: i.quantity,
+          rate: "0.00",
+          costPrice: "0.00",
+          discountPercent: "0.00",
+          gstRate: "0.00",
+          lineSubtotal: "0.00",
+          lineTaxable: "0.00",
+          lineTax: "0.00",
+          lineTotal: "0.00",
+        })),
+      );
+    }
+
+    await db
+      .update(documents)
+      .set({ challanId })
+      .where(eq(documents.id, sourceId));
+
+    revalidatePath("/");
+    revalidatePath("/invoices");
+    revalidatePath("/challans");
+    revalidatePath(`/documents/${sourceId}`);
+    return { ok: true, data: { id: challanId, number } };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export async function updateDocumentStatus(
   id: number,
-  status: "draft" | "sent" | "accepted" | "rejected" | "paid" | "cancelled",
+  status:
+    | "draft"
+    | "sent"
+    | "accepted"
+    | "rejected"
+    | "paid"
+    | "dispatched"
+    | "delivered"
+    | "cancelled",
 ): Promise<ActionResult> {
   const authErr = await requireAuthAction();
   if (authErr) return authErr;
@@ -610,9 +768,12 @@ export async function updateDocumentStatus(
       .update(documents)
       .set({ status, updatedAt: new Date() })
       .where(eq(documents.id, id));
+    revalidatePath("/");
+    revalidatePath("/analytics");
     revalidatePath("/quotations");
     revalidatePath("/proformas");
     revalidatePath("/invoices");
+    revalidatePath("/challans");
     revalidatePath(`/documents/${id}`);
     return { ok: true, data: undefined };
   } catch (e) {
@@ -625,10 +786,19 @@ export async function deleteDocument(id: number): Promise<ActionResult> {
   if (authErr) return authErr;
 
   try {
+    // If deleting a delivery challan, unlink it from its parent invoice
+    // so a fresh challan can be generated if needed.
+    await db
+      .update(documents)
+      .set({ challanId: null })
+      .where(eq(documents.challanId, id));
     await db.delete(documents).where(eq(documents.id, id));
+    revalidatePath("/");
+    revalidatePath("/analytics");
     revalidatePath("/quotations");
     revalidatePath("/proformas");
     revalidatePath("/invoices");
+    revalidatePath("/challans");
     return { ok: true, data: undefined };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -649,6 +819,7 @@ export async function dashboardStats(): Promise<{
   quotationCount: number;
   proformaCount: number;
   invoiceCount: number;
+  challanCount: number;
   exportCount: number;
 }> {
   if (!(await isAuthenticated())) throw new Error("Unauthorized");
@@ -665,6 +836,8 @@ export async function dashboardStats(): Promise<{
   const map = new Map<string, CurrencyTotals>();
 
   for (const r of rows) {
+    if (r.type === "challan") continue;
+
     const bucket =
       map.get(r.currency) ??
       {
@@ -698,8 +871,188 @@ export async function dashboardStats(): Promise<{
     quotationCount: rows.filter((r) => r.type === "quotation").length,
     proformaCount: rows.filter((r) => r.type === "proforma").length,
     invoiceCount: rows.filter((r) => r.type === "invoice").length,
-    exportCount: rows.filter((r) => r.taxMode === "export").length,
+    challanCount: rows.filter((r) => r.type === "challan").length,
+    exportCount: rows.filter((r) => r.type !== "challan" && r.taxMode === "export").length,
   };
+}
+
+export interface ChallanSourceDoc {
+  id: number;
+  type: "quotation" | "invoice" | "proforma";
+  number: string;
+  issueDate: string;
+  customerId: number;
+  customerName: string;
+  machineRef: string | null;
+  poNumber: string | null;
+  totalPackages: string | null;
+  netWeight: string | null;
+  grossWeight: string | null;
+  notes: string | null;
+  companyPhone: string | null;
+  items: {
+    productId: number | null;
+    section: string | null;
+    name: string;
+    description: string | null;
+    remark: string | null;
+    hsn: string | null;
+    unit: string;
+    quantity: string;
+  }[];
+}
+
+/**
+ * Lists existing invoices, proformas, and quotations with their line items
+ * so a Delivery Challan can be pre-filled in one click without re-typing.
+ */
+export async function listSourceDocumentsForChallan(): Promise<
+  ChallanSourceDoc[]
+> {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
+
+  const [docRows, itemRows] = await Promise.all([
+    db
+      .select({
+        id: documents.id,
+        type: documents.type,
+        number: documents.number,
+        issueDate: documents.issueDate,
+        customerId: documents.customerId,
+        customerName: customers.name,
+        machineRef: documents.machineRef,
+        poNumber: documents.poNumber,
+        totalPackages: documents.totalPackages,
+        netWeight: documents.netWeight,
+        grossWeight: documents.grossWeight,
+        notes: documents.notes,
+        companyPhone: documents.companyPhone,
+      })
+      .from(documents)
+      .innerJoin(customers, eq(documents.customerId, customers.id))
+      .where(ne(documents.type, "challan"))
+      .orderBy(desc(documents.issueDate), desc(documents.id))
+      .limit(150),
+    db
+      .select({
+        documentId: lineItems.documentId,
+        productId: lineItems.productId,
+        position: lineItems.position,
+        section: lineItems.section,
+        name: lineItems.name,
+        description: lineItems.description,
+        remark: lineItems.remark,
+        hsn: lineItems.hsn,
+        unit: lineItems.unit,
+        quantity: lineItems.quantity,
+      })
+      .from(lineItems)
+      .orderBy(lineItems.position),
+  ]);
+
+  const itemsByDoc = new Map<number, ChallanSourceDoc["items"]>();
+  for (const i of itemRows) {
+    const entry = {
+      productId: i.productId,
+      section: i.section,
+      name: i.name,
+      description: i.description,
+      remark: i.remark,
+      hsn: i.hsn,
+      unit: i.unit,
+      quantity: i.quantity,
+    };
+    const list = itemsByDoc.get(i.documentId);
+    if (list) list.push(entry);
+    else itemsByDoc.set(i.documentId, [entry]);
+  }
+
+  return docRows.map((d) => ({
+    ...d,
+    type: d.type as "quotation" | "invoice" | "proforma",
+    issueDate: d.issueDate.toISOString().slice(0, 10),
+    items: itemsByDoc.get(d.id) ?? [],
+  }));
+}
+
+/**
+ * Fetches documents with their customer names and line items for the
+ * `/analytics` control center. Strictly authenticated.
+ */
+export async function getAnalyticsData(): Promise<AnalyticsDocInput[]> {
+  if (!(await isAuthenticated())) throw new Error("Unauthorized");
+
+  const [docRows, itemRows] = await Promise.all([
+    db
+      .select({
+        id: documents.id,
+        type: documents.type,
+        status: documents.status,
+        number: documents.number,
+        customerId: documents.customerId,
+        customerName: customers.name,
+        issueDate: documents.issueDate,
+        dueDate: documents.dueDate,
+        taxMode: documents.taxMode,
+        currency: documents.currency,
+        exchangeRate: documents.exchangeRate,
+        exportScheme: documents.exportScheme,
+        modeOfShipment: documents.modeOfShipment,
+        incoterms: documents.incoterms,
+        portOfLoading: documents.portOfLoading,
+        portOfDischarge: documents.portOfDischarge,
+        subtotal: documents.subtotal,
+        discountAmount: documents.discountAmount,
+        shipping: documents.shipping,
+        taxableValue: documents.taxableValue,
+        cgst: documents.cgst,
+        sgst: documents.sgst,
+        igst: documents.igst,
+        customTaxTotal: documents.customTaxTotal,
+        total: documents.total,
+        actualShippingCost: documents.actualShippingCost,
+        otherExpenses: documents.otherExpenses,
+        inputGst: documents.inputGst,
+        convertedToId: documents.convertedToId,
+      })
+      .from(documents)
+      .innerJoin(customers, eq(documents.customerId, customers.id))
+      .where(ne(documents.type, "challan"))
+      .orderBy(desc(documents.issueDate), desc(documents.id)),
+    db
+      .select({
+        id: lineItems.id,
+        documentId: lineItems.documentId,
+        productId: lineItems.productId,
+        name: lineItems.name,
+        hsn: lineItems.hsn,
+        unit: lineItems.unit,
+        quantity: lineItems.quantity,
+        rate: lineItems.rate,
+        costPrice: lineItems.costPrice,
+        gstRate: lineItems.gstRate,
+        lineSubtotal: lineItems.lineSubtotal,
+        lineTaxable: lineItems.lineTaxable,
+        lineTax: lineItems.lineTax,
+        lineTotal: lineItems.lineTotal,
+      })
+      .from(lineItems),
+  ]);
+
+  const itemsByDoc = new Map<number, AnalyticsDocInput["items"]>();
+  for (const item of itemRows) {
+    const list = itemsByDoc.get(item.documentId);
+    if (list) list.push(item);
+    else itemsByDoc.set(item.documentId, [item]);
+  }
+
+  return docRows.map((d) => ({
+    ...d,
+    type: d.type as "quotation" | "invoice" | "proforma",
+    issueDate: d.issueDate.toISOString(),
+    dueDate: d.dueDate ? d.dueDate.toISOString() : null,
+    items: itemsByDoc.get(d.id) ?? [],
+  }));
 }
 
 function firstError(flat: {

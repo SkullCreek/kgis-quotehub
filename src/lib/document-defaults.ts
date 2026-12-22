@@ -18,6 +18,7 @@ export interface EditorLine {
   unit: string;
   quantity: string;
   rate: string;
+  costPrice: string;
   discountPercent: string;
   gstRate: string;
 }
@@ -64,11 +65,30 @@ export interface EditorValues {
   netWeight: string;
   grossWeight: string;
 
+  // Delivery Challan dispatch & transport fields
+  challanReason: string;
+  transporterName: string;
+  vehicleNumber: string;
+  lrNumber: string;
+
   discountPercent: string;
   shipping: string;
+  actualShippingCost: string;
+  otherExpenses: string;
+  inputGst: string;
+  exchangeRate: string;
   customTaxes: EditorCustomTax[];
   sections: EditorSection[];
 }
+
+export const CHALLAN_REASONS = [
+  "Supply of Goods (Delivery)",
+  "Job Work",
+  "Supply on Approval / Sample",
+  "Repair / Returnable",
+  "Stock Transfer",
+  "Other",
+];
 
 export const INCOTERMS_PRESETS = [
   "FOB (Free on Board)",
@@ -139,6 +159,7 @@ export function blankLine(): EditorLine {
     unit: "Nos",
     quantity: "1",
     rate: "",
+    costPrice: "0",
     discountPercent: "0",
     gstRate: "18",
   };

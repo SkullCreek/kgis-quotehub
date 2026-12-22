@@ -18,6 +18,7 @@ type Draft = {
   hsn: string;
   unit: string;
   rate: string;
+  costPrice: string;
   gstRate: string;
   isActive: boolean;
 };
@@ -37,6 +38,7 @@ const BLANK: Draft = {
   hsn: "",
   unit: "Nos",
   rate: "",
+  costPrice: "0",
   gstRate: "18",
   isActive: true,
 };
@@ -50,6 +52,7 @@ function toDraft(p: Product): Draft {
     unit: p.unit,
     // Normalised so the GST <select> matches: see numStr.
     rate: numStr(p.rate),
+    costPrice: numStr(p.costPrice),
     gstRate: numStr(p.gstRate),
     isActive: p.isActive === 1,
   };
@@ -85,6 +88,7 @@ export function ProductManager({ initial }: { initial: Product[] }) {
       const result = await saveProduct({
         ...draft,
         rate: draft.rate === "" ? 0 : draft.rate,
+        costPrice: draft.costPrice === "" ? 0 : draft.costPrice,
       });
       if (!result.ok) {
         setFormError(result.error);
@@ -144,6 +148,8 @@ export function ProductManager({ initial }: { initial: Product[] }) {
                   <th className="px-4 py-2 font-medium">HSN / SAC</th>
                   <th className="px-4 py-2 font-medium">Unit</th>
                   <th className="px-4 py-2 text-right font-medium">Rate</th>
+                  <th className="px-4 py-2 text-right font-medium">Cost (₹)</th>
+                  <th className="px-4 py-2 text-right font-medium">Margin</th>
                   <th className="px-4 py-2 text-right font-medium">GST</th>
                   <th className="px-4 py-2" />
                 </tr>
@@ -175,7 +181,40 @@ export function ProductManager({ initial }: { initial: Product[] }) {
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">{p.unit}</td>
                     <td className="px-4 py-2.5 text-right text-slate-900">
-                      {formatMoney(Number(p.rate) * 100, INR)}
+                      {formatMoney(Math.round(Number(p.rate) * 100), INR)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right text-slate-600">
+                      {Number(p.costPrice) > 0
+                        ? formatMoney(Math.round(Number(p.costPrice) * 100), INR)
+                        : "—"}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {Number(p.costPrice) > 0 && Number(p.rate) > 0 ? (
+                        (() => {
+                          const pct =
+                            Math.round(
+                              (((Number(p.rate) - Number(p.costPrice)) /
+                                Number(p.rate)) *
+                                100) *
+                                10,
+                            ) / 10;
+                          const tone =
+                            pct >= 20
+                              ? "text-emerald-700 bg-emerald-50"
+                              : pct >= 10
+                                ? "text-amber-700 bg-amber-50"
+                                : "text-red-700 bg-red-50";
+                          return (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-xs font-medium ${tone}`}
+                            >
+                              {pct}%
+                            </span>
+                          );
+                        })()
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-right text-slate-600">
                       {Number(p.gstRate)}%
@@ -275,7 +314,7 @@ export function ProductManager({ initial }: { initial: Product[] }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field
                 label="Rate per unit (₹)"
-                hint="Excluding GST."
+                hint="Selling price, excluding GST."
                 error={errors.rate?.[0]}
               >
                 <TextInput
@@ -287,19 +326,42 @@ export function ProductManager({ initial }: { initial: Product[] }) {
                   invalid={!!errors.rate}
                 />
               </Field>
-              <Field label="GST slab">
-                <Select
-                  value={draft.gstRate}
-                  onChange={(e) => set("gstRate", e.target.value)}
-                >
-                  {GST_SLABS.map((s) => (
-                    <option key={s} value={String(s)}>
-                      {s}%
-                    </option>
-                  ))}
-                </Select>
+              <Field
+                label="Purchase cost (₹)"
+                hint={
+                  parseFloat(draft.rate) > 0 && parseFloat(draft.costPrice) > 0
+                    ? `Internal only · Est. margin ${(
+                        ((parseFloat(draft.rate) - parseFloat(draft.costPrice)) /
+                          parseFloat(draft.rate)) *
+                        100
+                      ).toFixed(1)}%`
+                    : "Internal only (never printed)."
+                }
+                error={errors.costPrice?.[0]}
+              >
+                <TextInput
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={draft.costPrice}
+                  onChange={(e) => set("costPrice", e.target.value)}
+                  invalid={!!errors.costPrice}
+                />
               </Field>
             </div>
+
+            <Field label="GST slab">
+              <Select
+                value={draft.gstRate}
+                onChange={(e) => set("gstRate", e.target.value)}
+              >
+                {GST_SLABS.map((s) => (
+                  <option key={s} value={String(s)}>
+                    {s}%
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
             <label className="flex items-center gap-2 pt-1 text-sm text-slate-700">
               <input

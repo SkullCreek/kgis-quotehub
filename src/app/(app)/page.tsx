@@ -167,9 +167,17 @@ export default async function DashboardPage() {
                         <StatusBadge status={d.status} />
                       </td>
                       <td className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-slate-900">
-                        {formatMoney(
-                          Math.round(Number(d.total) * 10 ** currency.decimals),
-                          currency,
+                        {d.type === "challan" ? (
+                          <span className="text-xs font-normal text-slate-400">
+                            No price
+                          </span>
+                        ) : (
+                          formatMoney(
+                            Math.round(
+                              Number(d.total) * 10 ** currency.decimals,
+                            ),
+                            currency,
+                          )
                         )}
                       </td>
                     </tr>

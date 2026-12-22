@@ -4,6 +4,7 @@ import { formatMoney } from "@/lib/money";
 import { getCurrency } from "@/lib/currency";
 import { StatusBadge } from "./status-badge";
 import { EmptyState } from "./empty-state";
+import { GenerateChallanButton } from "./generate-challan-button";
 
 export async function DocumentList({
   type,
@@ -13,16 +14,26 @@ export async function DocumentList({
   title: string;
 }) {
   const rows = await listDocuments({ type });
-  const label = type === "invoice" ? "invoice" : "quotation";
+  const isChallan = type === "challan";
+  const label =
+    type === "invoice"
+      ? "invoice"
+      : type === "proforma"
+        ? "proforma"
+        : isChallan
+          ? "challan"
+          : "quotation";
 
   // Totals are kept per currency; adding rupees to dollars would be
   // meaningless without a conversion rate the app does not hold.
   const totals = new Map<string, number>();
-  for (const r of rows) {
-    if (r.status === "cancelled") continue;
-    const currency = getCurrency(r.currency);
-    const minor = Math.round(Number(r.total) * 10 ** currency.decimals);
-    totals.set(r.currency, (totals.get(r.currency) ?? 0) + minor);
+  if (!isChallan) {
+    for (const r of rows) {
+      if (r.status === "cancelled") continue;
+      const currency = getCurrency(r.currency);
+      const minor = Math.round(Number(r.total) * 10 ** currency.decimals);
+      totals.set(r.currency, (totals.get(r.currency) ?? 0) + minor);
+    }
   }
 
   return (
@@ -42,21 +53,34 @@ export async function DocumentList({
             {formatMoney(minor, getCurrency(code))}
           </span>
         ))}
-        <Link
-          href={`/documents/new?type=${type}`}
-          className="ml-auto rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
-        >
-          New {label}
-        </Link>
+        {!isChallan ? (
+          <Link
+            href={`/documents/new?type=${type}`}
+            className="ml-auto rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
+          >
+            New {label}
+          </Link>
+        ) : (
+          <Link
+            href="/invoices"
+            className="ml-auto rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+          >
+            Generate from invoice
+          </Link>
+        )}
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white">
         {rows.length === 0 ? (
           <EmptyState
             title={`No ${label}s yet`}
-            body={`Create your first ${label} and it will appear here.`}
-            actionHref={`/documents/new?type=${type}`}
-            actionLabel={`New ${label}`}
+            body={
+              isChallan
+                ? "Open any invoice and click Challan to generate a delivery challan."
+                : `Create your first ${label} and it will appear here.`
+            }
+            actionHref={isChallan ? "/invoices" : `/documents/new?type=${type}`}
+            actionLabel={isChallan ? "Go to invoices" : `New ${label}`}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -68,7 +92,9 @@ export async function DocumentList({
                   <th className="px-4 py-2 font-medium">Ref.</th>
                   <th className="px-4 py-2 font-medium">Date</th>
                   <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 text-right font-medium">Total</th>
+                  {!isChallan ? (
+                    <th className="px-4 py-2 text-right font-medium">Total</th>
+                  ) : null}
                   <th className="px-4 py-2" />
                 </tr>
               </thead>
@@ -89,7 +115,7 @@ export async function DocumentList({
                         </Link>
                         {d.convertedToId ? (
                           <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                            invoiced
+                            converted
                           </span>
                         ) : null}
                         {d.taxMode === "export" ? (
@@ -110,12 +136,16 @@ export async function DocumentList({
                       <td className="px-4 py-2.5">
                         <StatusBadge status={d.status} />
                       </td>
-                      <td className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-slate-900">
-                        {formatMoney(
-                          Math.round(Number(d.total) * 10 ** currency.decimals),
-                          currency,
-                        )}
-                      </td>
+                      {!isChallan ? (
+                        <td className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-slate-900">
+                          {formatMoney(
+                            Math.round(
+                              Number(d.total) * 10 ** currency.decimals,
+                            ),
+                            currency,
+                          )}
+                        </td>
+                      ) : null}
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <Link
                           href={`/documents/${d.id}`}
@@ -129,6 +159,19 @@ export async function DocumentList({
                         >
                           Edit
                         </Link>
+                        {type === "invoice" ? (
+                          d.challanId ? (
+                            <Link
+                              href={`/documents/${d.challanId}`}
+                              className="ml-1 inline-block rounded bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                              title="Challan already generated — click to view"
+                            >
+                              Challan generated
+                            </Link>
+                          ) : (
+                            <GenerateChallanButton invoiceId={d.id} />
+                          )
+                        ) : null}
                       </td>
                     </tr>
                   );

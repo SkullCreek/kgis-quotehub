@@ -4,6 +4,8 @@ const TONES: Record<string, string> = {
   accepted: "bg-emerald-50 text-emerald-700",
   rejected: "bg-red-50 text-red-700",
   paid: "bg-emerald-600 text-white",
+  dispatched: "bg-blue-50 text-blue-700",
+  delivered: "bg-emerald-600 text-white",
   cancelled: "bg-slate-200 text-slate-500 line-through",
 };
 
